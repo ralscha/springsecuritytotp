@@ -15,6 +15,8 @@ import {finalize} from 'rxjs/operators';
 })
 export class SignupSecretComponent implements OnInit {
   qrDataUrl = signal('');
+  readonly manualKey = signal('');
+  readonly secondsLeft = signal(30);
   readonly submitting = signal(false);
   readonly ready = signal(false);
   private readonly destroyRef = inject(DestroyRef);
@@ -23,7 +25,14 @@ export class SignupSecretComponent implements OnInit {
   private readonly messageService = inject(MessageService);
 
   ngOnInit(): void {
-    this.destroyRef.onDestroy(() => this.qrDataUrl.set(''));
+    const tick = () => this.secondsLeft.set(30 - Math.floor(Date.now() / 1000) % 30);
+    tick();
+    const timer = setInterval(tick, 1000);
+    this.destroyRef.onDestroy(() => {
+      clearInterval(timer);
+      this.qrDataUrl.set('');
+      this.manualKey.set('');
+    });
     this.authService
       .pendingSignup()
       .pipe(takeUntilDestroyed(this.destroyRef))
@@ -44,6 +53,15 @@ export class SignupSecretComponent implements OnInit {
       });
   }
 
+  async copyKey(): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(this.manualKey());
+      this.messageService.add({summary: 'Copied', detail: 'Manual setup key copied.'});
+    } catch {
+      this.messageService.error('Could not copy the setup key. Select and copy it manually.');
+    }
+  }
+
   verifyCode(code: string): void {
     if (this.ready() && !this.submitting()) {
       this.submitting.set(true);
@@ -57,6 +75,7 @@ export class SignupSecretComponent implements OnInit {
           next: (success) => {
             if (success) {
               this.ready.set(false);
+              this.manualKey.set('');
               this.qrDataUrl.set('');
               this.router.navigate(['signup-okay'], {replaceUrl: true});
             } else {
@@ -78,6 +97,7 @@ export class SignupSecretComponent implements OnInit {
     const qrLink = `otpauth://totp/${label}?secret=${encodeURIComponent(response.secret)}&issuer=${encodeURIComponent(issuer)}`;
     const dataUrl = await QRCode.toDataURL(qrLink, {errorCorrectionLevel: 'M', width: 256});
     if (!this.destroyRef.destroyed) {
+      this.manualKey.set(response.secret);
       this.qrDataUrl.set(dataUrl);
       this.ready.set(true);
     }
